@@ -1,0 +1,44 @@
+# Horizontal Pod Autoscalers for the request-heavy services. k3s ships metrics-server,
+# so CPU-based autoscaling works out of the box.
+#
+# Targets are absolute (averageValue) rather than a percentage of the 100m CPU request:
+# 60% of 100m is only 60m, which scaled pods out at almost no load in testing. A pod
+# serves roughly 50-70 req/s per core, so ~300m average means "getting busy".
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: transactions
+  namespace: budget-copilot
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: transactions }
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: AverageValue, averageValue: 300m } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: budget
+  namespace: budget-copilot
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: budget }
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: AverageValue, averageValue: 300m } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth
+  namespace: budget-copilot
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: auth }
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: AverageValue, averageValue: 300m } }

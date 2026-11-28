@@ -1,0 +1,14 @@
+# kubectl apply -k deploy/k8s   (after creating secrets.yaml from secrets.example.yaml)
+# Point images at your ECR registry, e.g.:
+#   cd deploy/k8s && kustomize edit set image budget-copilot/auth=<acct>.dkr.ecr.<region>.amazonaws.com/budget-copilot/auth:v1
+# deploy/ec2/deploy.sh does this for every image automatically.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 10-postgres.yaml
+  - 11-kafka.yaml
+  - 20-services.yaml
+  - 21-frontend.yaml
+  - 30-ingress.yaml
+  - 40-hpa.yaml
