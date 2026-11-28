@@ -1,0 +1,50 @@
+# OPTIONAL: HTTPS with a free Let's Encrypt certificate, so JWTs never travel in plain text.
+# Needs a hostname that resolves to the instance. With no domain, use sslip.io:
+#   <public-ip-with-dashes>.sslip.io   e.g. 3-91-12-34.sslip.io
+# 1. Replace YOUR_EMAIL and YOUR_HOST below.
+# 2. kubectl apply -f deploy/k8s/optional/traefik-https.yaml
+# 3. Open port 443 in the instance's security group.
+# The HelmChartConfig keys follow the Traefik v3 chart bundled with recent k3s releases;
+# if your k3s ships a different chart version, check `kubectl -n kube-system get helmchart traefik -o yaml`.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    additionalArguments:
+      - "--certificatesresolvers.le.acme.email=YOUR_EMAIL"
+      - "--certificatesresolvers.le.acme.storage=/data/acme.json"
+      - "--certificatesresolvers.le.acme.tlschallenge=true"
+    persistence:
+      enabled: true
+    ports:
+      web:
+        redirections:
+          entryPoint:
+            to: websecure
+            scheme: https
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: budget-copilot
+  namespace: budget-copilot
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.tls.certresolver: le
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: YOUR_HOST
+      http:
+        paths:
+          - { path: /auth, pathType: Prefix, backend: { service: { name: auth, port: { number: 8000 } } } }
+          - { path: /tx, pathType: Prefix, backend: { service: { name: transactions, port: { number: 8000 } } } }
+          - { path: /budgets, pathType: Prefix, backend: { service: { name: budget, port: { number: 8000 } } } }
+          - { path: /benchmark, pathType: Prefix, backend: { service: { name: benchmark, port: { number: 8000 } } } }
+          - { path: /assistant, pathType: Prefix, backend: { service: { name: assistant, port: { number: 8000 } } } }
+          - { path: /admin, pathType: Prefix, backend: { service: { name: admin, port: { number: 8000 } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: frontend, port: { number: 80 } } } }

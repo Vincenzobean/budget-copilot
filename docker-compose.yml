@@ -1,0 +1,125 @@
+# Local development stack: everything the Kubernetes deployment runs, on one machine.
+#   cp .env.example .env   (then edit secrets)
+#   docker compose up --build
+#   open http://localhost:8080
+name: budget-copilot
+
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    kafka: { condition: service_started }
+  environment: &env
+    APP_ENV: ${APP_ENV:-dev}
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    KAFKA_BOOTSTRAP: kafka:9092
+    CORS_ORIGINS: http://localhost:8080,http://localhost:5173
+
+x-build: &build
+  context: ./services
+  dockerfile: Dockerfile
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+
+  auth:
+    <<: *service
+    build: { <<: *build, args: { SERVICE: auth } }
+    image: budget-copilot/auth
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/auth
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+
+  transactions:
+    <<: *service
+    build: { <<: *build, args: { SERVICE: transactions } }
+    image: budget-copilot/transactions
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/transactions
+
+  budget:
+    <<: *service
+    build: { <<: *build, args: { SERVICE: budget } }
+    image: budget-copilot/budget
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/budget
+      TX_SERVICE_URL: http://transactions:8000
+
+  benchmark:
+    <<: *service
+    build: { <<: *build, args: { SERVICE: benchmark } }
+    image: budget-copilot/benchmark
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/benchmark
+      AUTH_SERVICE_URL: http://auth:8000
+      TX_SERVICE_URL: http://transactions:8000
+      BLS_API_KEY: ${BLS_API_KEY:-}
+
+  assistant:
+    <<: *service
+    build: { context: ., dockerfile: services/assistant/Dockerfile }
+    image: budget-copilot/assistant
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/assistant
+      ASSISTANT_MODE: ${ASSISTANT_MODE:-mock}
+      API_BASE_URL: http://gateway
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AGENTCORE_RUNTIME_ARN: ${AGENTCORE_RUNTIME_ARN:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+
+  admin:
+    <<: *service
+    build: { <<: *build, args: { SERVICE: admin } }
+    image: budget-copilot/admin
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/admin
+
+  frontend:
+    build: ./frontend
+    image: budget-copilot/frontend
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports: ["8080:80"]
+    volumes:
+      - ./deploy/gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [auth, transactions, budget, benchmark, assistant, admin, frontend]
+
+volumes:
+  pgdata:

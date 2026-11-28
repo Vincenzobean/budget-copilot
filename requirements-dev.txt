@@ -1,0 +1,12 @@
+# Developer / tooling dependencies (tests, load testing, scripts). Services have their own requirements.
+-e services/common
+pytest>=8
+email-validator>=2.1
+python-multipart>=0.0.9
+anthropic[bedrock]>=2.14
+boto3>=1.35
+httpx>=0.27
+locust>=2.30
+matplotlib>=3.9
+pyyaml>=6
+playwright>=1.47

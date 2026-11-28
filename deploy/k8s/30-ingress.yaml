@@ -1,0 +1,20 @@
+# Path-based routing through k3s's built-in Traefik ingress controller (the API gateway).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: budget-copilot
+  namespace: budget-copilot
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - { path: /auth, pathType: Prefix, backend: { service: { name: auth, port: { number: 8000 } } } }
+          - { path: /tx, pathType: Prefix, backend: { service: { name: transactions, port: { number: 8000 } } } }
+          - { path: /budgets, pathType: Prefix, backend: { service: { name: budget, port: { number: 8000 } } } }
+          - { path: /benchmark, pathType: Prefix, backend: { service: { name: benchmark, port: { number: 8000 } } } }
+          - { path: /assistant, pathType: Prefix, backend: { service: { name: assistant, port: { number: 8000 } } } }
+          - { path: /admin, pathType: Prefix, backend: { service: { name: admin, port: { number: 8000 } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: frontend, port: { number: 80 } } } }
