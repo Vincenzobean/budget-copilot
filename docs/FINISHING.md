@@ -1,7 +1,7 @@
 # Finishing the project: step-by-step
 
-Work through these in order. Commands marked **(laptop)** run in PowerShell in the repo folder
-`C:\Users\beanv\code\microservices_final`. Commands marked **(EC2)** run on the server over SSH.
+Work through these in order. Commands marked **(laptop)** run in **PowerShell** (not Command
+Prompt: the prompt should start with `PS`) in the repo folder `C:\Users\beanv\code\microservices_final`. Commands marked **(EC2)** run on the server over SSH.
 Replace `<ACCOUNT_ID>` and `<EC2_IP>` as you go.
 
 Estimated time: about 1.5 h for deployment, 1 h for measurements and screenshots, plus writing and slides.
@@ -15,6 +15,9 @@ Cost: a t3.xlarge is about $0.17/hour, plus Claude tokens on Bedrock. **Stop the
 1. Install AWS CLI v2: https://awscli.amazonaws.com/AWSCLIV2.msi
 2. In the AWS console, go to **IAM → Users → (your user) → Security credentials → Create access key**
    (choose "Command Line Interface"). If you use AWS SSO or Academy credentials, use those instead.
+   **The user needs admin rights:** while signed in as the root user, go to **IAM → Users → (your user) → Add permissions →
+   Attach policies directly → AdministratorAccess**. Without it, step 1.3 fails with
+   `not authorized to perform: iam:CreateRole`.
 3. Configure the CLI:
    ```powershell
    aws configure          # paste the key ID and secret; region: us-east-1; output: json
@@ -24,6 +27,7 @@ Cost: a t3.xlarge is about $0.17/hour, plus Claude tokens on Bedrock. **Stop the
    ```powershell
    $ACCT = aws sts get-caller-identity --query Account --output text
    ```
+   `$ACCT` only lasts until you close the PowerShell window; re-run this line in a new window.
 
 ### 1.2 Enable Claude on Bedrock
 1. Console → switch the region (top right) to **US East (N. Virginia) us-east-1**.
@@ -241,6 +245,9 @@ Also release the Elastic IP if you allocated one: an unattached Elastic IP is bi
 
 | Symptom | Check / fix |
 |---|---|
+| `'$ACCT' is not recognized as an internal or external command` | You're in Command Prompt. Open PowerShell (type `powershell`) and re-run |
+| `not authorized to perform: iam:CreateRole` (or another `iam:` action) | Your IAM user lacks permissions: attach **AdministratorAccess** to it as the root user (step 1.1). On AWS Academy, skip 1.3 and pick `LabInstanceProfile` when launching |
+| `push-images.ps1` stops at `aws ecr describe-repositories` with `NativeCommandError` | Old copy of the script: `git pull` to get the fix, then re-run |
 | Pods stuck in `ImagePullBackOff` | `sudo /usr/local/bin/refresh-ecr-token` on EC2; confirm the instance has the BudgetCopilotEC2 role and that images exist in ECR |
 | Pods in `CrashLoopBackOff` | `kubectl -n budget-copilot logs <pod> --previous`. Usually a typo in `secrets.yaml`; fix it, then `kubectl apply -f deploy/k8s/secrets.yaml` and `kubectl -n budget-copilot rollout restart deployment` |
 | Chat says "assistant is unavailable" | `kubectl -n budget-copilot logs deploy/assistant --tail 50`. `AccessDenied` → Bedrock model access or IAM policy (the error names the missing permission); `Unable to locate credentials` → metadata hop limit isn't 2 |
