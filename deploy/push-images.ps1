@@ -6,7 +6,9 @@ param(
   [Parameter(Mandatory = $true)][string]$Region,
   [string]$Tag = "latest"
 )
-$ErrorActionPreference = "Stop"
+# Native commands are checked with $LASTEXITCODE. "Stop" would make Windows PowerShell 5.1 abort
+# when a redirected native command writes to stderr (e.g. describe-repositories on a missing repo).
+$ErrorActionPreference = "Continue"
 $registry = "$AccountId.dkr.ecr.$Region.amazonaws.com"
 
 aws ecr get-login-password --region $Region | docker login --username AWS --password-stdin $registry
@@ -27,6 +29,7 @@ foreach ($name in $images.Keys) {
   aws ecr describe-repositories --repository-names $repo --region $Region *> $null
   if ($LASTEXITCODE -ne 0) {
     aws ecr create-repository --repository-name $repo --region $Region --image-scanning-configuration scanOnPush=true | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not create ECR repository $repo" }
   }
   $target = "$registry/${repo}:$Tag"
   Write-Host "==> $target"
