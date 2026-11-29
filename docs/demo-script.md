@@ -17,7 +17,7 @@ Have the admin password ready.
 | 2:40 | **Compare** | "Peer data from the Bureau of Labor Statistics, adjusted for household size. Alex spends far more on groceries than other 25–34 year olds." |
 | 3:05 | Sign in as admin → **Admin** | "Every request in every service is timed and streamed through Kafka; this admin-only endpoint shows per-endpoint counts and p50/p95/p99. A normal user gets 403." |
 | 3:30 | Terminal: `kubectl -n budget-copilot get pods,hpa` | "12 pods on k3s on EC2: six services, frontend, Postgres and Kafka as StatefulSets, and autoscalers on the busiest services." |
-| 3:45 | Show the latency chart from the report | "Under load, going from 1 to 3 replicas cut median latency 3x at 100 users." |
+| 3:45 | Show the latency chart from the report | "One replica served 200 concurrent users at 157 req/s with zero failures. Adding replicas on this 2-CPU server made it slower, because the CPU was already at 95%. Locally, with more cores, 3 replicas cut latency 3x. Scaling out needs spare hardware." |
 
 **Mock mode:** the AWS deployment runs the assistant in mock mode because the account is on the Free
 plan (see report 2.1). After a plan upgrade, set `ASSISTANT_MODE` to `local` to use Claude.

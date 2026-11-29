@@ -1,7 +1,7 @@
 # Budget Copilot: Final Project Report
 
-> **Draft.** Sections marked ✏️ need your input: final AWS numbers, your post-mortem reflections, and
-> your feedback on the assignment.
+> **Draft.** Sections marked ✏️ need your input: your post-mortem reflections and your feedback on the
+> assignment. Performance numbers and screenshots are from the AWS deployment.
 
 ## 1. Overview
 
@@ -105,38 +105,67 @@ level runs for a fixed time after ramp-up. The test compares **1 replica vs 3 re
 transactions, budget and auth services, with the autoscaler disabled. The AI chat endpoint is excluded,
 because its latency (~3–15 s) is dominated by the LLM.
 
-### Preliminary results (local k3s in Docker Desktop, 30 s per level)
+### Results on AWS (k3s on one EC2 m7i-flex.large: 2 vCPU, 8 GiB; 60 s per level)
 
-| Run | Users | Req/s | p50 (ms) | p95 (ms) | p99 (ms) | Failures |
-|---|---:|---:|---:|---:|---:|---:|
-| 1 replica | 10 | 10.1 | 20 | 70 | 180 | 0 |
-| 1 replica | 25 | 23.9 | 24 | 78 | 120 | 0 |
-| 1 replica | 50 | 45.3 | 72 | 360 | 580 | 0 |
-| 1 replica | 100 | 40.7 | **1300** | **4000** | 5200 | 0 |
-| 3 replicas | 10 | 10.0 | 20 | 69 | 400 | 0 |
-| 3 replicas | 25 | 23.3 | 23 | 71 | 90 | 0 |
-| 3 replicas | 50 | 44.2 | 48 | 150 | 1000 | 0 |
-| 3 replicas | 100 | 55.8 | **400** | **2100** | 4600 | 0 |
+Locust ran from my laptop over a home internet connection, so these numbers include the network round
+trip (about 40–80 ms) and its jitter.
+
+| Run | Users | Requests | Failures | Req/s | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 replica | 10 | 518 | 0 | 9.0 | 82 | 180 | 250 |
+| 1 replica | 25 | 1,235 | 0 | 21.1 | 140 | 350 | 490 |
+| 1 replica | 50 | 2,317 | 0 | 40.3 | 78 | 1000 | 1500 |
+| 1 replica | 100 | 4,457 | 0 | 83.0 | 82 | 1000 | 1700 |
+| 1 replica | 200 | 8,020 | 0 | **157.3** | **180** | 770 | 1300 |
+| 3 replicas | 10 | 529 | 0 | 9.0 | 89 | 190 | 540 |
+| 3 replicas | 25 | 1,231 | 0 | 21.4 | 130 | 310 | 380 |
+| 3 replicas | 50 | 2,080 | 0 | 36.6 | 240 | 1100 | 1400 |
+| 3 replicas | 100 | 4,623 | 0 | 83.4 | 84 | 870 | 1600 |
+| 3 replicas | 200 | 6,797 | 2 | **135.0** | **410** | 1000 | 1300 |
 
 ![Latency vs users](perf/latency_vs_users.png)
 ![Throughput vs users](perf/throughput_vs_users.png)
 
-**Findings**
-- Up to 25 users, both configurations are flat at ~20 ms median: the system isn't loaded.
-- With one replica, throughput **stops growing after 50 users** (45 → 41 req/s) while median latency
-  jumps 18×. This is the saturation point of a single Python process per service.
-- With three replicas, throughput keeps growing (+37% at 100 users) and median latency is **3.3× lower**
-  (1300 → 400 ms). The p95 is halved. Horizontal scaling works, and the HPA does this automatically
-  in the deployed configuration.
-- At 100 users the slowest endpoints are `/budgets/projection` and `/benchmark/compare`. Both **fan out**
-  to other services (2 upstream calls each), so their load multiplies onto transactions-svc and the
-  single Postgres instance. The bottleneck moves from the web tier to shared downstream dependencies.
-- **Auth is CPU-bound by design.** bcrypt costs ~250 ms of CPU per login, so 50 simultaneous sign-ups
-  queued for ~18 s on half-CPU pods. The separate `--scenario auth` test measures this.
+Per-endpoint p95: [1 replica](perf/endpoints_aws-1-replica.png),
+[3 replicas](perf/endpoints_aws-3-replicas.png).
 
-✏️ **Final results on AWS:** run the same commands against the EC2 deployment (README → Load testing),
-then replace the table and charts. `python loadtest/analyze.py k3s-1-replica k3s-3-replicas` writes
-`docs/perf/results.md` and the PNGs.
+**Findings**
+- **The system handled 200 concurrent users with 0 failures** on one replica: 8,020 requests in a minute,
+  157 req/s. Throughput grew almost linearly with users. With 0.5–1.5 s think time, 200 users can
+  generate at most about 200 req/s, so it reached about 80% of the demand.
+- **On this 2-vCPU server, 3 replicas were *slower* than 1** at 200 users: 135 vs 157 req/s, and median
+  latency 410 vs 180 ms. A 60 s check at 200 users showed **node CPU at 95%**, spread evenly across the
+  transactions and budget replicas and Postgres. With only two cores, extra replicas just share the same
+  CPU and add context switching and memory overhead, plus more DB connections. **Horizontal scaling
+  only helps when there is spare hardware to scale onto.** Here the next step is more nodes or a larger
+  instance, not more pods on the same node.
+- This contrasts with the local test on Docker Desktop, which had more CPU cores. There, 3 replicas cut
+  median latency 3.3× at 100 users (table below). The same manifests behave very differently depending on
+  the hardware underneath, which is why the autoscaler's `maxReplicas` should match node capacity.
+- **Server-side vs client-side latency.** The admin usage stats (measured inside each service, see the
+  admin screenshot) show p50 **30 ms** and p95 **377 ms** across all 62,000 requests. The p50 of 80–180 ms
+  seen by Locust is mostly internet round trip. The p95 jump at 50 users appears in both runs and comes
+  from network jitter, not the server.
+- The slowest endpoints are again the fan-out ones, `/budgets/projection` (server p95 716 ms) and
+  `/benchmark/compare` (473 ms). Each makes two upstream calls, so it multiplies load onto
+  transactions-svc and Postgres.
+- The 2 failures (502 on `POST /tx`, 0.03%) happened during the 3-replica run at 200 users. With the
+  CPU saturated, the ingress briefly couldn't reach a backend in time.
+- **Auth is CPU-bound by design.** bcrypt sign-ups take a server-side p50 of about 1.7 s under load
+  (`POST /auth/register` in the admin stats). This is why the test pre-registers its users.
+
+### Earlier results: local k3s in Docker Desktop (more CPU cores, 30 s per level)
+
+| Run | Users | Req/s | p50 (ms) | p95 (ms) | p99 (ms) | Failures |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 replica | 50 | 45.3 | 72 | 360 | 580 | 0 |
+| 1 replica | 100 | 40.7 | 1300 | 4000 | 5200 | 0 |
+| 3 replicas | 50 | 44.2 | 48 | 150 | 1000 | 0 |
+| 3 replicas | 100 | 55.8 | 400 | 2100 | 4600 | 0 |
+
+Locally, one replica saturated at 50 users (throughput flat, latency up 18×), and three replicas raised
+throughput 37% and cut median latency 3.3×. That machine had cores to spare, which the 2-vCPU EC2
+instance does not.
 
 ## 5. Security and trust
 
@@ -190,7 +219,10 @@ Rewrite it in your own words and add your own reflections.*
    blocks Claude and sets every other Bedrock model's quota to zero, so the deployed assistant had to run
    in mock mode. Checking account quotas (`service-quotas`, `get-foundation-model-availability`)
    at the start would have let me plan for a paid plan or a different model earlier.
-6. *Tooling:* no schema migrations (Alembic would have saved a database reset), and Windows path quirks with Docker.
+6. *Scaling needs hardware.* Locally, 3 replicas cut latency 3.3×. On the 2-vCPU EC2 instance they made
+   it worse, because the node was already at 95% CPU. I had assumed more pods means more capacity, but
+   that's only true when the node has spare CPU.
+7. *Tooling:* no schema migrations (Alembic would have saved a database reset), and Windows path quirks with Docker.
 
 **What I'd do differently / future work**
 - Outbox pattern for reliable events; Alembic migrations; per-service DB credentials.

@@ -33,9 +33,16 @@ def login(page: Page, base: str, email: str, password: str) -> None:
 
 def shot(page: Page, name: str, full_page: bool = True) -> None:
     page.wait_for_load_state("networkidle")
-    page.wait_for_timeout(1200)  # let chart animations finish
+    viewport = page.viewport_size
+    if full_page:
+        # A full_page screenshot briefly resizes the viewport, which makes Recharts' responsive
+        # charts re-run their line animation and get captured empty. Resize first, then wait.
+        height = page.evaluate("document.documentElement.scrollHeight")
+        page.set_viewport_size({"width": viewport["width"], "height": max(height, viewport["height"])})
+    page.wait_for_timeout(2500)  # let chart animations finish (Recharts default is 1.5 s)
     path = OUT / f"{name}.png"
     page.screenshot(path=str(path), full_page=full_page)
+    page.set_viewport_size(viewport)
     print(f"  {path.relative_to(ROOT)}")
 
 
