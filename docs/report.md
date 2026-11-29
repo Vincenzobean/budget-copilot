@@ -12,6 +12,11 @@ by proposing a rebalanced budget, and suggests how to use any surplus. A benchma
 compares the user's spending with similar U.S. households, by age, region and occupation, using
 Bureau of Labor Statistics Consumer Expenditure Survey data.
 
+> **Note on the AI model.** The agent is built and tested for Claude on Amazon Bedrock, but the AWS
+> deployment runs it in **mock mode**: my AWS account is on the Free plan, which doesn't allow calls to
+> Claude or any other large model. Using a real model would have meant upgrading to a paid plan.
+> See [2.1](#21-ai-model-availability-on-the-aws-free-plan).
+
 ### How it meets the requirements
 
 | Requirement | Where |
@@ -23,7 +28,7 @@ Bureau of Labor Statistics Consumer Expenditure Survey data.
 | **Extra:** Kubernetes | k3s: 12 pods, Deployments, StatefulSets, Ingress, HPA autoscaling |
 | **Extra:** containerized storage | PostgreSQL (database per service) and Kafka as StatefulSets with persistent volumes |
 | **Extra:** event streaming | Kafka (KRaft): CQRS read model in budget-svc; usage telemetry pipeline |
-| **Extra:** ML / agent-based service | Claude Opus 5.5 agent on Bedrock / AgentCore, with 7 tools that call our own APIs |
+| **Extra:** ML / agent-based service | Agent with 7 tools that call our own APIs, built for Claude Opus 5.5 on Bedrock / AgentCore. Runs in mock mode on AWS because of the Free plan ([2.1](#21-ai-model-availability-on-the-aws-free-plan)) |
 | **Extra:** testing & monitoring frameworks | pytest (60+ tests), end-to-end smoke test, Locust load tests, built-in usage monitoring |
 
 ## 2. Architecture
@@ -44,6 +49,32 @@ Bureau of Labor Statistics Consumer Expenditure Survey data.
   exactly the user's permissions. It can read and propose, never write. Applying a plan is a button
   press by the user.
 
+### 2.1 AI model availability on the AWS Free plan
+
+The agent was designed for **Claude Opus 5.5 on Amazon Bedrock** and works with it in local testing (tool
+loop, prompts and the AgentCore entrypoint are all in `agent/`). On the deployed system I couldn't use
+Claude or any other large model, because **my AWS account is on the Free plan**. I checked every
+option:
+
+| Models | Result on my Free-plan account |
+|---|---|
+| Claude (Anthropic), GPT-5.6 (OpenAI) | Blocked: "model is not available for this account" |
+| Amazon Nova, Mistral, Llama, Qwen, gpt-oss and 40+ others | Listed as available, but the usage quota is **0 tokens per minute** and can't be raised; every call is throttled |
+| AI21 Jamba | 3,000 tokens per minute, which is less than one agent turn (the instructions and tool definitions alone are about that size) |
+
+Getting a real model would have required **upgrading to a paid AWS plan**. I chose not to for this
+project, so the deployment runs the assistant with `ASSISTANT_MODE=mock`. In mock mode:
+
+- the **same agent loop** runs, and it calls the **same tools** over the **same REST APIs** with the
+  user's token, including the rebalance proposal and the "Apply this plan" flow;
+- only the language model is replaced by a scripted one, so replies are fixed templates (they start
+  with "(mock)") rather than generated text.
+
+Everything except the wording of the replies (services, Kafka, access control, usage stats, the
+rebalance flow) is the same as it would be with Claude. Switching to Claude after a plan upgrade is a
+configuration change (`ASSISTANT_MODE=local`) plus restarting the assistant, with no code changes or
+redeploy.
+
 ## 3. Screenshots
 
 | | |
@@ -53,8 +84,9 @@ Bureau of Labor Statistics Consumer Expenditure Survey data.
 | ![Compare](img/05-compare.png) **Compare**: your monthly spending against BLS peer groups, size-adjusted, with the largest differences called out. | ![Copilot](img/06-copilot-rebalance.png) **Copilot**: after a $600 car repair, the agent proposes a rebalance plan as a card. |
 | ![Applied](img/07-copilot-applied.png) **Apply**: one click writes the new limits through budget-svc. | ![Admin](img/08-admin-usage-stats.png) **Admin usage stats**: per-endpoint counts, errors and latency percentiles from Kafka telemetry. |
 
-✏️ Re-run `python scripts/screenshots.py --base https://<your-host>` against the AWS deployment with
-`ASSISTANT_MODE=local` or `agentcore`, so the Copilot screenshots show real Claude replies.
+The Copilot screenshots from the AWS deployment show **mock-mode** replies (see
+[2.1](#21-ai-model-availability-on-the-aws-free-plan)): the plan card and Apply flow are real, but the
+reply text is scripted.
 
 ## 4. Performance report
 
@@ -154,7 +186,11 @@ Rewrite it in your own words and add your own reflections.*
 4. *Performance tuning by measurement.* Profiling found per-request thread hops and an extra DB
    round trip; fixing them gave +27% throughput on one endpoint. A misconfigured autoscaler target was
    scaling out at idle.
-5. *Tooling:* no schema migrations (Alembic would have saved a database reset), and Windows path quirks with Docker.
+5. *Cloud account limits are a requirement too.* I found out at deploy time that the AWS Free plan
+   blocks Claude and sets every other Bedrock model's quota to zero, so the deployed assistant had to run
+   in mock mode. Checking account quotas (`service-quotas`, `get-foundation-model-availability`)
+   at the start would have let me plan for a paid plan or a different model earlier.
+6. *Tooling:* no schema migrations (Alembic would have saved a database reset), and Windows path quirks with Docker.
 
 **What I'd do differently / future work**
 - Outbox pattern for reliable events; Alembic migrations; per-service DB credentials.
